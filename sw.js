@@ -1,6 +1,6 @@
 // Horus — service worker : met l'application en cache pour un usage hors connexion.
-const CACHE = 'horus-v8';
-const ASSETS = ['./', 'index.html', 'styles.css', 'fiscalite.js', 'compte.js', 'app.js', 'patrimoine.js', 'scanneur.js', 'chart.umd.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'telecharger.html', 'qrcode.js'];
+const CACHE = 'horus-v9';
+const ASSETS = ['./', 'index.html', 'styles.css', 'fiscalite.js', 'sync-config.js', 'compte.js', 'app.js', 'patrimoine.js', 'scanneur.js', 'chart.umd.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'telecharger.html', 'qrcode.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
