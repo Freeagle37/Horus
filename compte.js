@@ -685,7 +685,7 @@ body.horus-locked { padding-bottom: 0; }
     try {
       res = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {
         method: 'POST', signal: ctl.signal, cache: 'no-store',
-        headers: { apikey: CFG.cle, Authorization: 'Bearer ' + CFG.cle, 'Content-Type': 'application/json' },
+        headers: Object.assign({ apikey: CFG.cle, 'Content-Type': 'application/json' }, /^eyJ/.test(CFG.cle) ? { Authorization: 'Bearer ' + CFG.cle } : {}), // clé « sb_publishable_… » : en-tête apikey seul
         body: JSON.stringify(args)
       });
       txt = await res.text();
