@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Horus Patrimoine</title>
+  <meta name="description" content="Horus : patrimoine, budget, objectifs et simulateurs, avec graphiques.">
+  <meta name="theme-color" content="#1f3a5f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Horus">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#" class="brand" aria-label="Accueil Horus">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <span>Horus</span>
+    </a>
+    <nav class="topnav" aria-label="Navigation">
+      <a href="#patrimoine" data-route="patrimoine">Patrimoine</a>
+      <a href="#budget" data-route="budget">Budget</a>
+      <a href="#objectifs" data-route="objectifs">Objectifs</a>
+      <a href="#simulateurs" data-route="simulateurs" data-routes="simulateurs epargne interets programme credit locatif">Simulateurs</a>
+      <a href="#scanneur" data-route="scanneur">Scanneur</a>
+    </nav>
+    <button id="installBtn" class="install" hidden>Installer</button>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <nav class="bottomnav" aria-label="Navigation">
+    <a href="#" data-route=""><span class="ico">⌂</span>Accueil</a>
+    <a href="#patrimoine" data-route="patrimoine"><span class="ico">🏛️</span>Patrimoine</a>
+    <a href="#budget" data-route="budget"><span class="ico">💶</span>Budget</a>
+    <a href="#objectifs" data-route="objectifs"><span class="ico">🎯</span>Objectifs</a>
+    <a href="#simulateurs" data-route="simulateurs" data-routes="simulateurs epargne interets programme credit locatif"><span class="ico">📈</span>Simulateurs</a>
+    <a href="#scanneur" data-route="scanneur"><span class="ico">🔍</span>Scanneur</a>
+  </nav>
+
+  <script src="chart.umd.js"></script>
+  <script src="fiscalite.js"></script>
+  <script src="compte.js"></script>
+  <script type="text/plain" data-horus-module src="app.js"></script>
+  <script type="text/plain" data-horus-module src="patrimoine.js"></script>
+  <script type="text/plain" data-horus-module src="scanneur.js"></script>
+</body>
+</html>

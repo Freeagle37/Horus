@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Télécharger Horus</title>
+  <meta name="description" content="Installez Horus, votre application de patrimoine, sur ordinateur, Android ou iPhone. Gratuit, sans compte de boutique.">
+  <meta name="theme-color" content="#1f3a5f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <style>
+    :root{--bg:#f5f6f8;--card:#fff;--ink:#17202b;--muted:#5b6676;--line:#dde2e9;--brand:#1f3a5f;--gold:#c8952e;color-scheme:light dark}
+    @media (prefers-color-scheme:dark){:root{--bg:#0f141b;--card:#171e28;--ink:#e8edf3;--muted:#9aa6b5;--line:#2a3442;--gold:#e3b55a}}
+    *{box-sizing:border-box;min-width:0}
+    body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+    .hero{background:var(--brand);color:#fff;padding:clamp(28px,5vw,56px) max(5vw,16px)}
+    .hero-in{max-width:980px;margin:auto;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:center}
+    .logo{display:flex;align-items:center;gap:12px;font-weight:700;font-size:22px}
+    .logo img{width:48px;height:48px;border-radius:12px}
+    h1{font-size:clamp(30px,5vw,46px);line-height:1.08;margin:18px 0 10px;text-wrap:balance}
+    .hero p{margin:0 0 22px;color:#d7e1ee;max-width:38em}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:12px;border:0;font-family:inherit;font-size:17px;font-weight:600;line-height:1;cursor:pointer;text-decoration:none}
+    .btn-main{background:var(--gold);color:#1b1405}
+    .btn-ghost{background:transparent;color:#fff;border:1.5px solid #ffffff66;margin-left:8px}
+    .btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+    .status{margin-top:14px;font-size:15px;color:#d7e1ee;min-height:1.5em}
+    .qr{background:#fff;border-radius:18px;padding:18px;text-align:center;color:#17202b;justify-self:end;width:min(100%,280px)}
+    .qr svg{width:100%;height:auto;display:block}
+    .qr small{display:block;margin-top:8px;font-size:14px;color:#5b6676}
+    main{max-width:980px;margin:auto;padding:clamp(24px,4vw,48px) max(5vw,16px)}
+    h2{font-size:24px;margin:0 0 16px}
+    .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+    .card.here{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold) inset}
+    .card h3{margin:0 0 4px;font-size:18px}
+    .card .tag{font-size:13px;color:var(--gold);font-weight:600;min-height:1.3em}
+    ol{margin:10px 0 0;padding-left:20px}li{margin:6px 0}
+    kbd{font:inherit;font-weight:600;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 6px;white-space:nowrap}
+    .faq{margin-top:36px}
+    details{border-top:1px solid var(--line);padding:12px 0}
+    summary{cursor:pointer;font-weight:600;min-height:28px}
+    details p{margin:8px 0 0;color:var(--muted)}
+    footer{text-align:center;color:var(--muted);font-size:14px;padding:24px 16px 40px}
+    footer a{color:inherit}
+    @media(max-width:760px){.hero-in{grid-template-columns:1fr}.qr{display:none}.grid{grid-template-columns:1fr}.btn-ghost{margin:10px 0 0}}
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-in">
+      <div>
+        <div class="logo"><img src="icon-192.png" alt=""> Horus</div>
+        <h1>Installez Horus sur votre ordinateur et votre téléphone</h1>
+        <p>Patrimoine, budget, objectifs, simulateurs et scanneur de frais. Gratuit, sans passer par une boutique d'applications, et utilisable hors connexion. Vos données restent sur votre appareil.</p>
+        <button id="install" class="btn btn-main" type="button">Installer Horus</button>
+        <a class="btn btn-ghost" href="./">Ouvrir dans le navigateur</a>
+        <div id="status" class="status" role="status"></div>
+      </div>
+      <div class="qr" aria-label="QR code pour ouvrir cette page sur votre téléphone">
+        <div id="qr"></div>
+        <small>Scannez avec l'appareil photo de votre téléphone pour l'installer dessus.</small>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <h2>Installation pas à pas</h2>
+    <div class="grid">
+      <section class="card" id="c-desktop">
+        <div class="tag"></div>
+        <h3>Ordinateur</h3>
+        <span>Windows, Mac ou Linux, avec Chrome ou Edge</span>
+        <ol>
+          <li>Cliquez sur <strong>Installer Horus</strong> en haut de cette page.</li>
+          <li>Sinon, cliquez sur l'icône d'installation à droite de la barre d'adresse (un écran avec une flèche).</li>
+          <li>Horus s'ouvre dans sa propre fenêtre et apparaît dans le menu Démarrer ou le Launchpad.</li>
+        </ol>
+      </section>
+      <section class="card" id="c-android">
+        <div class="tag"></div>
+        <h3>Android</h3>
+        <span>Avec Chrome</span>
+        <ol>
+          <li>Touchez <strong>Installer Horus</strong> en haut de cette page.</li>
+          <li>Sinon, ouvrez le menu <kbd>⋮</kbd> puis <strong>Installer l'application</strong> (ou <strong>Ajouter à l'écran d'accueil</strong>).</li>
+          <li>L'icône Horus apparaît avec vos autres applications.</li>
+        </ol>
+      </section>
+      <section class="card" id="c-ios">
+        <div class="tag"></div>
+        <h3>iPhone et iPad</h3>
+        <span>Avec Safari</span>
+        <ol>
+          <li>Ouvrez cette page dans <strong>Safari</strong>.</li>
+          <li>Touchez le bouton <strong>Partager</strong> (carré avec une flèche vers le haut).</li>
+          <li>Choisissez <strong>Sur l'écran d'accueil</strong>, puis <strong>Ajouter</strong>.</li>
+        </ol>
+      </section>
+    </div>
+
+    <div class="faq">
+      <h2>Questions fréquentes</h2>
+      <details><summary>Pourquoi pas sur l'App Store ou Google Play ?</summary><p>Horus est une application web installable : elle s'installe directement depuis cette page, sans boutique, et se met à jour toute seule à chaque ouverture avec connexion.</p></details>
+      <details><summary>Est-ce que ça fonctionne sans internet ?</summary><p>Oui. Après la première ouverture, Horus garde ses fichiers sur l'appareil et fonctionne hors connexion.</p></details>
+      <details><summary>Où sont mes données ?</summary><p>Sur votre appareil uniquement. Pour passer d'un appareil à l'autre, utilisez l'export puis l'import dans la page Patrimoine.</p></details>
+      <details><summary>Comment désinstaller ?</summary><p>Comme une application ordinaire : appui long sur l'icône sur téléphone, ou menu de la fenêtre Horus puis « Désinstaller » sur ordinateur.</p></details>
+    </div>
+  </main>
+  <footer>Horus · <a href="./">Ouvrir l'application</a></footer>
+
+  <script src="qrcode.js"></script>
+  <script>
+  {
+    const ua = navigator.userAgent;
+    const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const android = /Android/.test(ua);
+    const here = document.getElementById(ios ? 'c-ios' : android ? 'c-android' : 'c-desktop');
+    here.classList.add('here');
+    here.querySelector('.tag').textContent = 'Votre appareil';
+
+    const btn = document.getElementById('install');
+    const status = document.getElementById('status');
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    let deferred = null;
+
+    if (standalone) { btn.hidden = true; status.textContent = 'Horus est déjà installé sur cet appareil.'; }
+
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; });
+    window.addEventListener('appinstalled', () => { status.textContent = 'Horus est installé. Vous le trouverez avec vos applications.'; btn.hidden = true; });
+
+    btn.addEventListener('click', async () => {
+      if (deferred) {
+        deferred.prompt();
+        const r = await deferred.userChoice;
+        deferred = null;
+        status.textContent = r.outcome === 'accepted' ? 'Installation en cours…' : 'Installation annulée. Vous pouvez réessayer à tout moment.';
+      } else if (ios) {
+        status.textContent = 'Sur iPhone : touchez Partager, puis « Sur l’écran d’accueil ».';
+        document.getElementById('c-ios').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        status.textContent = 'Votre navigateur n’a pas proposé l’installation automatique : suivez les étapes ci-dessous.';
+        here.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+
+    try {
+      const q = qrcode(0, 'M');
+      q.addData(location.href.split('#')[0]);
+      q.make();
+      document.getElementById('qr').innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+    } catch (e) { document.querySelector('.qr').hidden = true; }
+  }
+  </script>
+</body>
+</html>
