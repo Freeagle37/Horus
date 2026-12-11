@@ -354,6 +354,8 @@ body.horus-locked { padding-bottom: 0; }
 .acct-btn .avatar { width: 26px; height: 26px; font-size: .8rem; }
 .acct-btn.active { outline: 2px solid var(--s1); }
 .acct-btn ~ .install { margin-left: 8px; }
+.have-acc { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.have-acc span { font-weight: 600; }
 .sec-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
 @media (min-width: 900px) { .sec-grid { grid-template-columns: 1fr 1fr; } }
 .sec-score { display: flex; align-items: center; gap: 16px; }
@@ -436,6 +438,7 @@ body.horus-locked { padding-bottom: 0; }
         ${champMdp('lPw', 'Mot de passe', 'current-password')}
         <button type="submit" class="btn">Se connecter</button>
         <div class="links"><button type="button" id="lNew">Créer un autre compte</button><button type="button" id="lForgot">Mot de passe oublié ?</button></div>
+        <div class="links"><button type="button" id="lImport">Mon compte est sur un autre appareil</button></div>
       </form>
       <p class="footer-note">Vos données sont chiffrées sur cet appareil avec votre mot de passe. Elles ne quittent jamais l'appareil.</p>
     </section>`;
@@ -461,6 +464,7 @@ body.horus-locked { padding-bottom: 0; }
     sel(choisi);
     brancherVoir(f);
     f.querySelector('#lNew').addEventListener('click', () => ecranCreation());
+    f.querySelector('#lImport').addEventListener('click', () => ecranImport());
     f.querySelector('#lForgot').addEventListener('click', () => ecranSecours(choisi));
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -486,6 +490,8 @@ body.horus-locked { padding-bottom: 0; }
       <p class="lead">Créez votre compte personnel. Vos données seront chiffrées avec votre mot de passe.</p>
       ${msg('info', esc(info || ''))}
       ${existantes ? msg('info', 'Des données Horus sont déjà présentes sur cet appareil : elles seront rattachées à ce compte et chiffrées.') : ''}
+      <div class="panel have-acc"><span>Vous avez déjà un compte Horus ?</span><button type="button" class="btn ghost" id="nLogin">Se connecter</button></div>
+      <h2 class="section-title">Créer un compte</h2>
       <form class="panel form" id="fNew" novalidate>
         <div id="nMsg"></div>
         <div class="field"><label for="nNom">Nom du compte <span class="hint">prénom ou pseudo</span></label>
@@ -494,13 +500,12 @@ body.horus-locked { padding-bottom: 0; }
         ${jauge('nPw')}
         ${champMdp('nPw2', 'Confirmez le mot de passe', 'new-password')}
         <button type="submit" class="btn">Créer mon compte</button>
-        ${premier ? '' : '<div class="links"><button type="button" id="nBack">← Retour à la connexion</button></div>'}
       </form>
     </section>`;
     const f = document.getElementById('fNew');
     brancherVoir(f);
     const eval_ = brancherJauge(f, 'nPw', () => f.querySelector('#nNom').value);
-    if (!premier) f.querySelector('#nBack').addEventListener('click', () => ecranConnexion());
+    document.getElementById('nLogin').addEventListener('click', () => (comptes().length ? ecranConnexion() : ecranImport()));
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const out = f.querySelector('#nMsg');
@@ -548,6 +553,80 @@ body.horus-locked { padding-bottom: 0; }
       session.vault.secoursConfirme = true; journal('secours-ok');
       if (apresCreation) demarrer(); else if (window.Horus) window.Horus.render();
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Compte sur un autre appareil : export / import du compte chiffré
+  // ---------------------------------------------------------------------------
+  function ecranImport(info) {
+    const aDesComptes = comptes().length > 0;
+    root().innerHTML = `<section class="auth">
+      <h1>Se connecter</h1>
+      ${msg('info', esc(info || ''))}
+      <div class="panel">
+        <p style="margin-top:0">${aDesComptes ? 'Votre compte n\'apparaît pas dans la liste ?' : 'Aucun compte n\'est encore enregistré sur cet appareil.'}
+        Pour votre sécurité, un compte Horus et ses données restent chiffrés <strong>sur l'appareil où il a été créé</strong> : rien n'est stocké sur Internet.</p>
+        <p><strong>Pour retrouver votre compte ici :</strong></p>
+        <ol style="padding-left:20px;margin:0 0 12px">
+          <li>Sur l'appareil où se trouve votre compte, ouvrez Horus, puis <em>Mon compte → Exporter mon compte</em>.</li>
+          <li>Transférez le fichier obtenu sur cet appareil (mail, clé USB, cloud…). Il est chiffré : il ne peut pas être lu sans votre mot de passe.</li>
+          <li>Importez-le ci-dessous, puis connectez-vous avec votre mot de passe habituel.</li>
+        </ol>
+        <div id="iMsg"></div>
+        <label class="btn" style="width:100%;margin-top:6px;padding:12px 16px">Importer mon fichier de compte<input type="file" id="iFile" accept=".json,application/json" hidden></label>
+        <div class="links">${aDesComptes ? '<button type="button" id="iBack">← Retour à la connexion</button>' : '<button type="button" id="iNew">Je n\'ai pas encore de compte : en créer un</button>'}</div>
+      </div></section>`;
+    const el = root();
+    const back = el.querySelector('#iBack'), nouv = el.querySelector('#iNew');
+    if (back) back.addEventListener('click', () => ecranConnexion());
+    if (nouv) nouv.addEventListener('click', () => ecranCreation());
+    el.querySelector('#iFile').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const out = el.querySelector('#iMsg');
+      try {
+        const res = importer(JSON.parse(await file.text()));
+        rset(SEC + 'dernier', res.id);
+        ecranConnexion(res.remplace ? `Compte « ${res.nom} » mis à jour depuis le fichier. Connectez-vous.` : `Compte « ${res.nom} » importé. Connectez-vous avec votre mot de passe.`);
+      } catch (err) {
+        out.innerHTML = msg('err', esc(err instanceof SyntaxError ? 'Fichier illisible.' : err.message));
+        e.target.value = '';
+      }
+    });
+  }
+
+  function importer(obj) {
+    const r = obj && obj.format === 'horus-compte' ? obj.compte : null;
+    const valide = (w) => w && typeof w.salt === 'string' && typeof w.iv === 'string' && typeof w.ct === 'string' && Number.isInteger(w.iter) && w.iter >= 10000;
+    if (!r || typeof r.id !== 'string' || !/^c[A-Za-z0-9]+$/.test(r.id) || typeof r.nom !== 'string' || !r.nom.trim()
+      || !valide(r.mdp) || !valide(r.secours) || !r.coffre || typeof r.coffre.iv !== 'string' || typeof r.coffre.ct !== 'string') {
+      throw new Error('Ce fichier n\'est pas un compte Horus valide.');
+    }
+    const homonyme = trouver(r.nom);
+    if (homonyme && homonyme.id !== r.id) throw new Error(`Un autre compte nommé « ${r.nom} » existe déjà sur cet appareil.`);
+    const remplace = !!rec(r.id);
+    const propre = {
+      id: r.id, nom: r.nom.trim().slice(0, 40), cree: +r.cree || Date.now(), mdpChange: +r.mdpChange || Date.now(), mdpScore: +r.mdpScore || 0,
+      mdp: r.mdp, secours: r.secours, coffre: r.coffre,
+      reglages: { verrouMin: [5, 10, 15, 30, 60].includes(r.reglages && r.reglages.verrouMin) ? r.reglages.verrouMin : 15 },
+      garde: { echecs: 0, blocageJusqua: 0, echecsDepuis: [] }, derniereConnexion: +r.derniereConnexion || 0
+    };
+    saveRec(propre);
+    if (!remplace) rset(SEC + 'comptes', comptes().concat({ id: propre.id, nom: propre.nom }));
+    return { id: propre.id, nom: propre.nom, remplace };
+  }
+
+  async function exporter() {
+    journal('export');
+    await enregistrer();
+    const r = rec(session.id);
+    const { garde, ...compte } = r; // l'historique des échecs reste sur cet appareil
+    const blob = new Blob([JSON.stringify({ format: 'horus-compte', version: 1, exporte: new Date().toISOString(), compte })], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `horus-compte-${session.nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   function ecranSecours(id) {
@@ -642,7 +721,7 @@ body.horus-locked { padding-bottom: 0; }
     creation: 'Compte créé', connexion: 'Connexion réussie', echec: 'Tentative de connexion échouée', deconnexion: 'Déconnexion',
     verrou: 'Verrouillage automatique (inactivité)', mdp: 'Mot de passe modifié', secours: 'Connexion avec la clé de secours',
     'secours-ok': 'Clé de secours mise en lieu sûr', 'secours-new': 'Nouvelle clé de secours générée', reglage: 'Réglage de sécurité modifié',
-    'echec-verif': 'Mot de passe incorrect lors d\'une vérification'
+    'echec-verif': 'Mot de passe incorrect lors d\'une vérification', export: 'Compte exporté vers un fichier'
   };
 
   function bilan() {
@@ -685,8 +764,10 @@ body.horus-locked { padding-bottom: 0; }
           <div class="sec-actions">
             <button type="button" class="btn" data-act="mdp">Changer le mot de passe</button>
             <button type="button" class="btn ghost" data-act="secours">Nouvelle clé de secours</button>
+            <button type="button" class="btn ghost" data-act="export">Exporter mon compte</button>
             <button type="button" class="btn ghost" data-act="logout">Se déconnecter</button>
           </div>
+          <p class="pw-info">« Exporter mon compte » crée un fichier chiffré pour ouvrir votre compte sur un autre appareil (téléphone, ordinateur). Les modifications ne se synchronisent pas : réexportez pour transférer les nouvelles.</p>
           <div id="secZone"></div>
         </section>
         <section class="panel">
@@ -699,7 +780,7 @@ body.horus-locked { padding-bottom: 0; }
             <li>Vos données Horus sont chiffrées (AES-256) sur cet appareil. Votre mot de passe n'est jamais enregistré ni envoyé.</li>
             <li>Après ${ESSAIS_AVANT_BLOCAGE} erreurs de mot de passe, le compte est bloqué 30 s, puis de plus en plus longtemps.</li>
             <li>Chaque compte de l'appareil a son propre coffre : un autre utilisateur ne voit pas vos chiffres.</li>
-            <li>Les comptes ne sont pas synchronisés entre vos appareils : utilisez « Exporter mes données » (page Patrimoine) pour transférer.</li>
+            <li>Les comptes ne sont pas synchronisés entre vos appareils : utilisez « Exporter mon compte » pour l'ouvrir sur un autre appareil.</li>
           </ul>
           <div class="sec-actions"><button type="button" class="btn danger" data-act="suppr">Supprimer ce compte</button></div>
         </section>
@@ -716,6 +797,7 @@ body.horus-locked { padding-bottom: 0; }
       if (act === 'mdp') return formMdp(zone, el);
       if (act === 'secours') return formNouvelleCle(zone);
       if (act === 'suppr') return formSuppression(zone);
+      if (act === 'export') return exporter().then(() => { zone.innerHTML = msg('ok', 'Fichier de compte téléchargé. Sur l\'autre appareil, à l\'écran de connexion : « Se connecter » ou « Mon compte est sur un autre appareil ».'); });
     }));
   }
 
