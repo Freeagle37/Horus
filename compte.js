@@ -174,6 +174,7 @@
   function planifier() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(enregistrer, 200);
+    if (session) { session.syncSale = true; planifierSync(4000); }
   }
   function enregistrer() {
     clearTimeout(saveTimer);
@@ -197,9 +198,9 @@
     const data = {};
     const migrer = !comptes().length;
     if (migrer) allKeys().filter((k) => k && k.startsWith(PREFIX)).forEach((k) => { data[k] = raw.get.call(LS, k); });
-    const vault = { data, journal: [], secoursConfirme: false };
+    const vault = { data, horo: {}, journal: [], secoursConfirme: false };
     const r = {
-      id, nom, cree: Date.now(), mdpChange: Date.now(), mdpScore: evaluer(pw, nom).score,
+      id, nom, cree: Date.now(), mdpChange: Date.now(), secoursChange: Date.now(), reglagesChange: 0, mdpScore: evaluer(pw, nom).score,
       mdp: await wrap(dek, norm(pw), ITER, id),
       secours: await wrap(dek, secours.replace(/-/g, ''), ITER_SECOURS, id),
       reglages: { verrouMin: 15 },
@@ -222,9 +223,13 @@
     if (!r) throw new Error('Compte introuvable.');
     const g = r.garde;
     if (g.blocageJusqua > Date.now()) return { bloque: (g.blocageJusqua - Date.now()) / 1000 };
-    let dek;
+    let dek = null;
     try { dek = await unwrap(r.mdp, norm(pw), id); }
     catch (e) {
+      // Mot de passe peut-être changé sur un autre appareil synchronisé : on récupère la fiche à jour
+      if (await rafraichirFiche(id).catch(() => false)) { try { dek = await unwrap(rec(id).mdp, norm(pw), id); } catch (e2) { dek = null; } }
+    }
+    if (!dek) {
       const r2 = rec(id); const g2 = r2.garde; // relu : le calcul PBKDF2 prend du temps
       g2.echecs++;
       g2.echecsDepuis = (g2.echecsDepuis || []).concat(Date.now()).slice(-50);
@@ -235,11 +240,11 @@
       saveRec(r2);
       return { echec: true, restants: Math.max(0, ESSAIS_AVANT_BLOCAGE - g2.echecs), bloque: g2.blocageJusqua > Date.now() ? (g2.blocageJusqua - Date.now()) / 1000 : 0 };
     }
-    return ouvrir(r, dek, 'connexion');
+    return ouvrir(rec(id), dek, 'connexion');
   }
   async function ouvrir(r, dek, type) {
     const vault = await openVault(dek, r.coffre, r.id);
-    vault.data = vault.data || {}; vault.journal = vault.journal || [];
+    vault.data = vault.data || {}; vault.journal = vault.journal || []; vault.horo = vault.horo || {};
     const alertes = (r.garde.echecsDepuis || []).slice();
     r.garde = { echecs: 0, blocageJusqua: 0, echecsDepuis: [] };
     const precedente = r.derniereConnexion;
@@ -283,11 +288,11 @@
       return raw.get.call(this, k);
     };
     P.setItem = function (k, v) {
-      if (this === LS && session && String(k).startsWith(PREFIX)) { session.vault.data[k] = String(v); planifier(); return; }
+      if (this === LS && session && String(k).startsWith(PREFIX)) { session.vault.data[k] = String(v); session.vault.horo[k] = Date.now(); planifier(); return; }
       return raw.set.call(this, k, v);
     };
     P.removeItem = function (k) {
-      if (this === LS && session && String(k).startsWith(PREFIX)) { delete session.vault.data[k]; planifier(); return; }
+      if (this === LS && session && String(k).startsWith(PREFIX)) { delete session.vault.data[k]; session.vault.horo[k] = Date.now(); planifier(); return; }
       return raw.remove.call(this, k);
     };
   }
@@ -305,11 +310,11 @@
       if (Date.now() - derniereActivite > min * 60000) verrouiller(`Session verrouillée automatiquement après ${min} min d'inactivité.`, 'auto');
     };
     setInterval(verifier, 10000);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verifier(); else enregistrer(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { verifier(); if (session) synchroniser().catch(() => {}); } else enregistrer(); });
     window.addEventListener('pagehide', enregistrer);
   }
   async function verrouiller(message, type) {
-    if (session) { journal(type === 'auto' ? 'verrou' : 'deconnexion'); await enregistrer(); }
+    if (session) { journal(type === 'auto' ? 'verrou' : type === 'changement' ? 'changement' : 'deconnexion'); await enregistrer(); }
     session = null;
     try { sessionStorage.setItem(SEC + 'message', message || ''); } catch (e) { /* ignoré */ }
     location.reload();
@@ -320,7 +325,7 @@
   // ---------------------------------------------------------------------------
   const style = document.createElement('style');
   style.textContent = `
-body.horus-locked .topnav, body.horus-locked .bottomnav, body.horus-locked .acct-btn { display: none !important; }
+body.horus-locked .topnav, body.horus-locked .bottomnav, body.horus-locked .acct-wrap { display: none !important; }
 body.horus-locked { padding-bottom: 0; }
 .auth { max-width: 440px; margin: 6vh auto 40px; padding: 0 16px; }
 .auth h1 { font-size: 1.5rem; margin: 0 0 6px; }
@@ -349,11 +354,18 @@ body.horus-locked { padding-bottom: 0; }
 .pw-info ul { margin: 6px 0 0; padding-left: 18px; }
 .recovery { font: 600 1.05rem/1.6 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; background: var(--surface-2); border: 1px dashed var(--border); border-radius: 10px; padding: 12px; text-align: center; word-break: break-word; user-select: all; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; margin: 12px 0; }
-.acct-btn { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; text-decoration: none; color: var(--text); font-size: .9rem; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface-2); max-width: 46vw; }
+.acct-wrap { position: relative; margin-left: auto; }
+.acct-btn { border: 0; font: inherit; cursor: pointer; }
+.acct-btn .caret { color: var(--muted); font-size: .75rem; }
+.acct-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 240px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 6px; display: grid; }
+.acct-menu[hidden] { display: none; }
+.acct-menu a, .acct-menu button { display: block; text-align: left; width: 100%; border: 0; background: none; color: var(--text); font: inherit; font-size: .92rem; padding: 10px 12px; border-radius: 8px; text-decoration: none; cursor: pointer; }
+.acct-menu a:hover, .acct-menu button:hover, .acct-menu :focus-visible { background: var(--surface-2); }
+.acct-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text); font-size: .9rem; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface-2); max-width: 46vw; }
 .acct-btn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-btn .avatar { width: 26px; height: 26px; font-size: .8rem; }
 .acct-btn.active { outline: 2px solid var(--s1); }
-.acct-btn ~ .install { margin-left: 8px; }
+.acct-wrap ~ .install { margin-left: 8px; }
 .have-acc { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .have-acc span { font-weight: 600; }
 .sec-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
@@ -373,6 +385,8 @@ body.horus-locked { padding-bottom: 0; }
 .journal time { color: var(--muted); flex: none; width: 140px; }
 .journal .bad { color: var(--bad); font-weight: 600; }
 .sec-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sync-qr { width: 200px; max-width: 70%; margin: 0 auto 12px; background: #fff; border-radius: 10px; padding: 6px; }
+.sync-qr svg { display: block; width: 100%; height: auto; }
 .sec-banner { max-width: 1180px; margin: 12px auto 0; padding: 0 16px; }
 .sec-banner > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 `;
@@ -384,7 +398,11 @@ body.horus-locked { padding-bottom: 0; }
   const root = () => document.getElementById('app');
   const initiale = (n) => esc((n || '?').trim().charAt(0).toUpperCase());
   let messageInitial = '';
-  try { messageInitial = sessionStorage.getItem(SEC + 'message') || ''; sessionStorage.removeItem(SEC + 'message'); } catch (e) { /* ignoré */ }
+  let choisirCompte = false; // après « Changer de compte » : on ne présélectionne pas le compte précédent
+  try {
+    messageInitial = sessionStorage.getItem(SEC + 'message') || ''; sessionStorage.removeItem(SEC + 'message');
+    choisirCompte = sessionStorage.getItem(SEC + 'choisir') === '1'; sessionStorage.removeItem(SEC + 'choisir');
+  } catch (e) { /* ignoré */ }
 
   function champMdp(id, label, autocomplete, extra) {
     return `<div class="field"><label for="${id}">${label}</label>
@@ -428,8 +446,10 @@ body.horus-locked { padding-bottom: 0; }
     if (!liste.length) return ecranCreation(info);
     let choisi = rget(SEC + 'dernier');
     if (!liste.some((c) => c.id === choisi)) choisi = liste[0].id;
+    const changement = choisirCompte; choisirCompte = false;
+    if (changement && liste.length > 1) choisi = null;
     root().innerHTML = `<section class="auth">
-      <h1>Bonjour 👋</h1><p class="lead">Connectez-vous à votre compte Horus.</p>
+      <h1>${changement ? 'Changer de compte' : 'Bonjour 👋'}</h1><p class="lead">${changement ? 'Quel compte voulez-vous ouvrir ?' : 'Connectez-vous à votre compte Horus.'}</p>
       ${msg('info', esc(info || ''))}
       <form class="panel form" id="fLogin" novalidate>
         <div class="acc-list" role="radiogroup" aria-label="Compte">${liste.map((c) =>
@@ -440,7 +460,7 @@ body.horus-locked { padding-bottom: 0; }
         <div class="links"><button type="button" id="lNew">Créer un autre compte</button><button type="button" id="lForgot">Mot de passe oublié ?</button></div>
         <div class="links"><button type="button" id="lImport">Mon compte est sur un autre appareil</button></div>
       </form>
-      <p class="footer-note">Vos données sont chiffrées sur cet appareil avec votre mot de passe. Elles ne quittent jamais l'appareil.</p>
+      <p class="footer-note">Vos données sont chiffrées sur cet appareil avec votre mot de passe. ${SYNC_ON ? 'Si vous activez la synchronisation, seule leur version chiffrée est envoyée.' : 'Elles ne quittent jamais l\'appareil.'}</p>
     </section>`;
     const f = document.getElementById('fLogin');
     const sel = (id) => { choisi = id; f.querySelectorAll('.acc-list button').forEach((b) => { const on = b.dataset.id === id; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); etatBlocage(); };
@@ -469,6 +489,7 @@ body.horus-locked { padding-bottom: 0; }
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const pw = f.querySelector('#lPw').value;
+      if (!choisi) { f.querySelector('#lMsg').innerHTML = msg('err', 'Choisissez d\'abord un compte dans la liste.'); return; }
       if (!pw) return;
       occupe(f, true);
       const res = await connecter(choisi, pw);
@@ -558,14 +579,23 @@ body.horus-locked { padding-bottom: 0; }
   // ---------------------------------------------------------------------------
   // Compte sur un autre appareil : export / import du compte chiffré
   // ---------------------------------------------------------------------------
-  function ecranImport(info) {
+  function ecranImport(info, codeInitial) {
     const aDesComptes = comptes().length > 0;
     root().innerHTML = `<section class="auth">
       <h1>Se connecter</h1>
       ${msg('info', esc(info || ''))}
+      ${SYNC_ON ? `<form class="panel form" id="fCode" novalidate style="margin-bottom:16px">
+        <p style="margin-top:0"><strong>Avec un code de synchronisation</strong></p>
+        <p class="pw-info">Sur l'appareil où se trouve votre compte : <em>Mon compte → Ajouter un appareil</em>. Scannez le QR code affiché ou saisissez le code ci-dessous.</p>
+        <div id="cMsg"></div>
+        <div class="field"><label for="cCode">Code de synchronisation</label>
+          <div class="inp"><input id="cCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-…" value="${esc(codeInitial ? codeLisible(codeInitial) : '')}" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem"></div></div>
+        <button type="submit" class="btn">Récupérer mon compte</button>
+      </form>` : ''}
       <div class="panel">
+        ${SYNC_ON ? '<p style="margin-top:0"><strong>Ou avec un fichier de compte</strong></p>' : ''}
         <p style="margin-top:0">${aDesComptes ? 'Votre compte n\'apparaît pas dans la liste ?' : 'Aucun compte n\'est encore enregistré sur cet appareil.'}
-        Pour votre sécurité, un compte Horus et ses données restent chiffrés <strong>sur l'appareil où il a été créé</strong> : rien n'est stocké sur Internet.</p>
+        ${SYNC_ON ? 'Sans synchronisation, vous pouvez aussi copier votre compte par un fichier chiffré.' : 'Pour votre sécurité, un compte Horus et ses données restent chiffrés <strong>sur l\'appareil où il a été créé</strong> : rien n\'est stocké sur Internet.'}</p>
         <p><strong>Pour retrouver votre compte ici :</strong></p>
         <ol style="padding-left:20px;margin:0 0 12px">
           <li>Sur l'appareil où se trouve votre compte, ouvrez Horus, puis <em>Mon compte → Exporter mon compte</em>.</li>
@@ -580,6 +610,15 @@ body.horus-locked { padding-bottom: 0; }
     const back = el.querySelector('#iBack'), nouv = el.querySelector('#iNew');
     if (back) back.addEventListener('click', () => ecranConnexion());
     if (nouv) nouv.addEventListener('click', () => ecranCreation());
+    const fc = el.querySelector('#fCode');
+    if (fc) fc.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      occupe(fc, true, 'Recherche du compte…');
+      try {
+        const res = await lierAvecCode(fc.querySelector('#cCode').value);
+        ecranConnexion(`Compte « ${res.nom} » retrouvé. Connectez-vous avec votre mot de passe habituel : vos données vont se synchroniser.`);
+      } catch (err) { occupe(fc, false); fc.querySelector('#cMsg').innerHTML = msg('err', esc(err.message)); }
+    });
     el.querySelector('#iFile').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -595,22 +634,27 @@ body.horus-locked { padding-bottom: 0; }
     });
   }
 
-  function importer(obj) {
-    const r = obj && obj.format === 'horus-compte' ? obj.compte : null;
+  // Vérifie une fiche de compte venue de l'extérieur (fichier ou serveur) et la remet en forme
+  function nettoyer(r) {
     const valide = (w) => w && typeof w.salt === 'string' && typeof w.iv === 'string' && typeof w.ct === 'string' && Number.isInteger(w.iter) && w.iter >= 10000;
     if (!r || typeof r.id !== 'string' || !/^c[A-Za-z0-9]+$/.test(r.id) || typeof r.nom !== 'string' || !r.nom.trim()
       || !valide(r.mdp) || !valide(r.secours) || !r.coffre || typeof r.coffre.iv !== 'string' || typeof r.coffre.ct !== 'string') {
       throw new Error('Ce fichier n\'est pas un compte Horus valide.');
     }
-    const homonyme = trouver(r.nom);
-    if (homonyme && homonyme.id !== r.id) throw new Error(`Un autre compte nommé « ${r.nom} » existe déjà sur cet appareil.`);
-    const remplace = !!rec(r.id);
-    const propre = {
+    return {
       id: r.id, nom: r.nom.trim().slice(0, 40), cree: +r.cree || Date.now(), mdpChange: +r.mdpChange || Date.now(), mdpScore: +r.mdpScore || 0,
+      secoursChange: +r.secoursChange || 0, reglagesChange: +r.reglagesChange || 0,
       mdp: r.mdp, secours: r.secours, coffre: r.coffre,
       reglages: { verrouMin: [5, 10, 15, 30, 60].includes(r.reglages && r.reglages.verrouMin) ? r.reglages.verrouMin : 15 },
       garde: { echecs: 0, blocageJusqua: 0, echecsDepuis: [] }, derniereConnexion: +r.derniereConnexion || 0
     };
+  }
+
+  function importer(obj) {
+    const propre = nettoyer(obj && obj.format === 'horus-compte' ? obj.compte : null);
+    const homonyme = trouver(propre.nom);
+    if (homonyme && homonyme.id !== propre.id) throw new Error(`Un autre compte nommé « ${propre.nom} » existe déjà sur cet appareil.`);
+    const remplace = !!rec(propre.id);
     saveRec(propre);
     if (!remplace) rset(SEC + 'comptes', comptes().concat({ id: propre.id, nom: propre.nom }));
     return { id: propre.id, nom: propre.nom, remplace };
@@ -627,6 +671,293 @@ body.horus-locked { padding-bottom: 0; }
     a.download = `horus-compte-${session.nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Synchronisation entre appareils
+  // Le serveur (Supabase, voir outils/supabase-sync.sql) ne reçoit que la fiche du compte telle qu'elle est
+  // stockée ici : coffre chiffré AES-256 et clé de données chiffrée par le mot de passe. Il ne peut rien lire.
+  // L'accès à la copie du serveur passe par un code de synchronisation de 140 bits, propre au compte.
+  // ---------------------------------------------------------------------------
+  const CFG = window.HORUS_SYNC || {};
+  const SYNC_ON = !!(CFG.url && CFG.cle && window.fetch);
+  const syncEtat = (id) => rget(SEC + 'sync:' + id);
+  const syncSave = (id, e) => rset(SEC + 'sync:' + id, e);
+  const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  const sha = async (t) => hex(await crypto.subtle.digest('SHA-256', enc.encode(t)));
+  const normCode = (c) => String(c).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const codeLisible = (c) => (normCode(c).match(/.{1,4}/g) || []).join('-');
+  const CODE_LONG = 28;
+  function nouveauCode() { const b = rnd(CODE_LONG); let c = ''; b.forEach((x) => { c += B32[x & 31]; }); return c; }
+  async function identSync(code) {
+    code = normCode(code);
+    return { p_id: (await sha('horus-sync-id:' + code)).slice(0, 40), p_jeton: await sha('horus-sync-jeton:' + code) };
+  }
+  async function rpc(fn, args) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+    let res, txt;
+    try {
+      res = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {
+        method: 'POST', signal: ctl.signal, cache: 'no-store',
+        headers: Object.assign({ apikey: CFG.cle, 'Content-Type': 'application/json' }, /^eyJ/.test(CFG.cle) ? { Authorization: 'Bearer ' + CFG.cle } : {}), // clé « sb_publishable_… » : en-tête apikey seul
+        body: JSON.stringify(args)
+      });
+      txt = await res.text();
+    } catch (e) { throw new Error('Pas de connexion au serveur de synchronisation.'); }
+    finally { clearTimeout(t); }
+    if (!res.ok) {
+      let m = ''; try { m = JSON.parse(txt).message || ''; } catch (e) { /* ignoré */ }
+      throw new Error(/acces refuse/.test(m) ? 'Code de synchronisation refusé par le serveur.' : 'Le serveur de synchronisation ne répond pas correctement.');
+    }
+    return txt ? JSON.parse(txt) : null;
+  }
+  const lireDistant = async (code) => rpc('horus_lire', await identSync(code));
+  const ecrireDistant = async (code, donnees, version) => rpc('horus_ecrire', Object.assign(await identSync(code), { p_donnees: donnees, p_version: version }));
+  const supprimerDistant = async (code) => rpc('horus_supprimer', await identSync(code));
+  const pourEnvoi = (r) => { const { garde, derniereConnexion, ...c } = r; return c; }; // le compteur d'échecs reste local
+
+  // Fusion clé par clé : la modification la plus récente l'emporte (suppressions comprises)
+  function fusionnerCoffre(loc, dist) {
+    const dh = dist.horo || {}, dd = dist.data || {}, a = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    let change = false;
+    new Set(Object.keys(dd).concat(Object.keys(dh))).forEach((k) => {
+      if (!k.startsWith(PREFIX)) return;
+      const tl = loc.horo[k] || 0, tr = dh[k] || 0;
+      if (tr > tl || (tr === 0 && tl === 0 && !a(loc.data, k) && a(dd, k))) {
+        if (a(dd, k)) { if (loc.data[k] !== String(dd[k])) { loc.data[k] = String(dd[k]); change = true; } }
+        else if (a(loc.data, k)) { delete loc.data[k]; change = true; }
+        if (tr) loc.horo[k] = tr;
+      }
+    });
+    const vus = new Set(loc.journal.map((e) => e.t + '|' + e.type + '|' + e.detail));
+    (dist.journal || []).forEach((e) => { if (e && e.t && !vus.has(e.t + '|' + e.type + '|' + e.detail)) loc.journal.push(e); });
+    loc.journal.sort((x, y) => y.t - x.t);
+    loc.journal.length = Math.min(loc.journal.length, 200);
+    return change;
+  }
+  // Fiche : mot de passe, clé de secours et réglages les plus récents
+  function fusionnerFiche(r, d) {
+    if ((d.mdpChange || 0) > (r.mdpChange || 0)) { r.mdp = d.mdp; r.mdpChange = d.mdpChange; r.mdpScore = d.mdpScore; }
+    const sec = (d.secoursChange || 0) > (r.secoursChange || 0);
+    if (sec) { r.secours = d.secours; r.secoursChange = d.secoursChange; }
+    if ((d.reglagesChange || 0) > (r.reglagesChange || 0)) { r.reglages = d.reglages; r.reglagesChange = d.reglagesChange; }
+    return sec;
+  }
+
+  // Avant la connexion : récupère le mot de passe à jour s'il a été changé sur un autre appareil
+  async function rafraichirFiche(id) {
+    const etat = syncEtat(id);
+    if (!SYNC_ON || !etat) return false;
+    const dist = await lireDistant(etat.code);
+    if (!dist || !dist.donnees) return false;
+    const d = nettoyer(dist.donnees), r = rec(id);
+    if (d.id !== id || (d.mdpChange || 0) <= (r.mdpChange || 0)) return false;
+    fusionnerFiche(r, d); saveRec(r);
+    return true;
+  }
+
+  let syncEnCours = null, syncTimer = null, syncEncore = false;
+  function planifierSync(ms) {
+    if (!SYNC_ON || !session || !syncEtat(session.id)) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => synchroniser().catch(() => { /* réessai plus tard */ }), ms);
+  }
+  function synchroniser() {
+    if (syncEnCours) { syncEncore = true; return syncEnCours; }
+    syncEnCours = (async () => {
+      let change = false;
+      try {
+        do { syncEncore = false; if ((await syncUneFois()).change) change = true; } while (syncEncore && session);
+      } finally { syncEnCours = null; }
+      if (change && modulesCharges) annoncerChangement();
+      return { change };
+    })();
+    return syncEnCours;
+  }
+  async function syncUneFois() {
+    const s = session;
+    const etat = s && SYNC_ON ? syncEtat(s.id) : null;
+    if (!etat) return { change: false };
+    const garder = (maj) => { if (syncEtat(s.id)) syncSave(s.id, Object.assign(etat, maj)); };
+    let change = false;
+    try {
+      for (let essai = 0; essai < 4; essai++) {
+        await enregistrer();
+        const dist = await lireDistant(etat.code);
+        if (session !== s) return { change };
+        let version = 0;
+        if (dist && dist.donnees) {
+          const d = nettoyer(dist.donnees);
+          if (d.id !== s.id) throw new Error('Ce code de synchronisation appartient à un autre compte.');
+          version = +dist.version;
+          if (version === etat.version && !s.syncSale) { garder({ derniere: Date.now(), erreur: '' }); return { change }; }
+          if (version !== etat.version) {
+            let dv;
+            try { dv = await openVault(s.dek, d.coffre, s.id); } catch (e) { throw new Error('La copie du serveur ne peut pas être déchiffrée avec ce compte.'); }
+            if (session !== s) return { change };
+            const r = rec(s.id);
+            if (fusionnerFiche(r, d)) s.vault.secoursConfirme = !!dv.secoursConfirme;
+            saveRec(r);
+            if (fusionnerCoffre(s.vault, dv)) change = true;
+          }
+        } else if (etat.version > 0) {
+          // La synchronisation a été arrêtée depuis un autre appareil
+          rdel(SEC + 'sync:' + s.id);
+          journal('sync-off', 'Arrêtée depuis un autre appareil : les données restent sur celui-ci');
+          return { change };
+        }
+        s.syncSale = false;
+        await enregistrer();
+        const res = await ecrireDistant(etat.code, pourEnvoi(rec(s.id)), version);
+        if (res && res.ok) { garder({ version: +res.version, derniere: Date.now(), erreur: '' }); return { change }; }
+        // Un autre appareil a envoyé entre-temps : on refusionne
+      }
+      throw new Error('Plusieurs appareils envoient en même temps : nouvel essai dans un instant.');
+    } catch (e) {
+      s.syncSale = true;
+      garder({ erreur: e.message, essai: Date.now() });
+      planifierSync(60000);
+      throw e;
+    }
+  }
+
+  // Des données sont arrivées d'un autre appareil alors que l'appli est ouverte : on recharge l'affichage
+  function annoncerChangement() {
+    if (!session) return;
+    if (document.visibilityState !== 'visible' || Date.now() - derniereActivite > 20000) return recharger();
+    if (document.getElementById('syncBanner')) return;
+    const d = document.createElement('div');
+    d.className = 'sec-banner'; d.id = 'syncBanner';
+    d.innerHTML = `<div class="sec-msg info" role="status"><span>🔄 Des modifications faites sur un autre appareil ont été reçues.</span>
+      <span><button type="button" class="linkbtn">Afficher</button></span></div>`;
+    d.querySelector('button').addEventListener('click', recharger);
+    root().parentNode.insertBefore(d, root());
+  }
+  // Recharge la page sans redemander le mot de passe : la clé passe 20 s dans la mémoire de l'onglet, puis est effacée
+  async function recharger() {
+    if (!session) return location.reload();
+    await enregistrer();
+    try {
+      const k = b64(await crypto.subtle.exportKey('raw', session.dek));
+      sessionStorage.setItem(SEC + 'reprise', JSON.stringify({ id: session.id, k, t: Date.now() }));
+    } catch (e) { /* on redemandera le mot de passe */ }
+    session = null;
+    location.reload();
+  }
+  async function reprendre(rep) {
+    const r = rec(rep.id);
+    const dek = await crypto.subtle.importKey('raw', unb64(rep.k), { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    const vault = await openVault(dek, r.coffre, r.id);
+    vault.data = vault.data || {}; vault.journal = vault.journal || []; vault.horo = vault.horo || {};
+    session = { id: r.id, nom: r.nom, dek, vault, alertes: [], precedente: r.derniereConnexion };
+    return demarrer();
+  }
+
+  // Nouvel appareil : récupère le compte grâce au code de synchronisation
+  async function lierAvecCode(code) {
+    if (!SYNC_ON) throw new Error('La synchronisation n\'est pas disponible sur cette version d\'Horus.');
+    if (normCode(code).length !== CODE_LONG) throw new Error(`Le code comporte ${CODE_LONG} caractères (7 groupes de 4).`);
+    const dist = await lireDistant(code);
+    if (!dist || !dist.donnees) throw new Error('Aucun compte ne correspond à ce code. Vérifiez-le sur votre autre appareil (Mon compte → Ajouter un appareil).');
+    const d = nettoyer(dist.donnees);
+    let res;
+    if (rec(d.id)) { // déjà présent ici (ancien import) : on fusionnera à la connexion
+      const r = rec(d.id); fusionnerFiche(r, d); saveRec(r);
+      res = { id: d.id, nom: r.nom, remplace: true };
+    } else res = importer({ format: 'horus-compte', compte: dist.donnees });
+    syncSave(d.id, { code: normCode(code), version: 0, derniere: 0, erreur: '' });
+    rset(SEC + 'dernier', d.id);
+    return res;
+  }
+
+  function chargerQr() {
+    return window.qrcode ? Promise.resolve() : new Promise((ok, ko) => {
+      const n = document.createElement('script'); n.src = 'qrcode.js'; n.onload = ok; n.onerror = ko; document.head.appendChild(n);
+    });
+  }
+  function afficherCode(out, code) {
+    const lien = location.href.split('#')[0] + '#lier=' + codeLisible(code);
+    out.innerHTML = `<div style="margin-top:14px">
+      <p><strong>Sur votre autre appareil</strong> (téléphone, ordinateur) :</p>
+      <ol style="padding-left:20px;margin:0 0 12px;font-size:.92rem">
+        <li>Scannez ce QR code avec l'appareil photo, <em>ou</em> ouvrez Horus puis « Mon compte est sur un autre appareil » et saisissez le code.</li>
+        <li>Connectez-vous avec votre mot de passe habituel.</li>
+      </ol>
+      <div class="sync-qr" id="syncQr"></div>
+      <div class="recovery">${esc(codeLisible(code))}</div>
+      <p class="pw-info">Ce code donne accès à la copie chiffrée de votre compte, illisible sans votre mot de passe. Ne le partagez pas. Vous pouvez le réafficher à tout moment ici.</p>
+    </div>`;
+    chargerQr().then(() => {
+      const q = window.qrcode(0, 'M'); q.addData(lien); q.make();
+      out.querySelector('#syncQr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    }).catch(() => { const z = out.querySelector('#syncQr'); if (z) z.remove(); });
+  }
+
+  // Panneau « Synchronisation entre appareils » de la page Mon compte
+  function panneauSync(box) {
+    const etat = syncEtat(session.id);
+    if (!SYNC_ON) {
+      box.innerHTML = `<p class="pw-info">La synchronisation automatique n'est pas encore activée sur cette version d'Horus. En attendant, « Exporter mon compte » permet de copier votre compte sur un autre appareil.</p>`;
+      return;
+    }
+    if (!etat) {
+      box.innerHTML = `<p class="pw-info" style="font-size:.9rem">Retrouvez vos données à jour sur votre téléphone et votre ordinateur. Elles sont chiffrées sur cet appareil avant d'être envoyées : le serveur ne reçoit qu'un coffre illisible, jamais votre mot de passe.</p>
+        <div class="sec-actions"><button type="button" class="btn" data-s="activer">Activer la synchronisation</button></div><div class="s-out"></div>`;
+    } else {
+      const statut = etat.erreur ? msg('err', '⚠️ ' + esc(etat.erreur))
+        : msg('ok', etat.derniere ? `✅ Synchronisé le ${dateFr(etat.derniere)}. Les modifications partent toutes seules.` : 'Première synchronisation en cours…');
+      box.innerHTML = `${statut}
+        <div class="sec-actions">
+          <button type="button" class="btn" data-s="maintenant">Synchroniser maintenant</button>
+          <button type="button" class="btn ghost" data-s="code">Ajouter un appareil</button>
+          <button type="button" class="btn ghost" data-s="arreter">Arrêter la synchronisation</button>
+        </div><div class="s-out"></div>`;
+    }
+    const out = box.querySelector('.s-out');
+    const motDePasse = (texte, bouton, suite) => {
+      out.innerHTML = `<form class="form" novalidate style="margin-top:14px"><p class="pw-info">${texte}</p><div class="s-msg"></div>
+        ${champMdp('sPw', 'Mot de passe', 'current-password')}<button type="submit" class="btn">${bouton}</button></form>`;
+      const f = out.querySelector('form'); brancherVoir(f);
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault(); occupe(f, true);
+        if (!(await verifierMdp(f.querySelector('#sPw').value))) { occupe(f, false); f.querySelector('.s-msg').innerHTML = msg('err', 'Mot de passe incorrect.'); return; }
+        try { await suite(); } catch (err) { occupe(f, false); f.querySelector('.s-msg').innerHTML = msg('err', esc(err.message)); }
+      });
+    };
+    box.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', async () => {
+      const act = b.dataset.s;
+      if (act === 'activer') {
+        b.disabled = true; out.innerHTML = msg('info', 'Envoi du coffre chiffré…');
+        const code = nouveauCode();
+        syncSave(session.id, { code, version: 0, derniere: 0, erreur: '' });
+        session.syncSale = true;
+        try { await synchroniser(); } catch (e) { rdel(SEC + 'sync:' + session.id); b.disabled = false; out.innerHTML = msg('err', esc(e.message)); return; }
+        journal('sync-on');
+        panneauSync(box);
+        afficherCode(box.querySelector('.s-out'), code);
+      }
+      if (act === 'maintenant') {
+        b.disabled = true;
+        try { await synchroniser(); } catch (e) { /* affiché ci-dessous */ }
+        panneauSync(box);
+      }
+      if (act === 'code') motDePasse('Pour afficher le code d\'ajout d\'appareil, confirmez votre mot de passe.', 'Afficher le code', async () => {
+        journal('sync-appareil'); afficherCode(out, syncEtat(session.id).code);
+      });
+      if (act === 'arreter') {
+        out.innerHTML = `<div style="margin-top:14px"><p class="pw-info">Vos données restent sur chaque appareil, elles ne se mettront simplement plus à jour entre eux.</p>
+          <div class="sec-actions"><button type="button" class="btn ghost" data-x="ici">Sur cet appareil seulement</button>
+          <button type="button" class="btn danger" data-x="partout">Partout, et effacer la copie du serveur</button></div></div>`;
+        out.querySelector('[data-x="ici"]').addEventListener('click', () => {
+          rdel(SEC + 'sync:' + session.id); journal('sync-off', 'Sur cet appareil'); panneauSync(box);
+        });
+        out.querySelector('[data-x="partout"]').addEventListener('click', () => motDePasse('La copie chiffrée sera effacée du serveur et vos autres appareils arrêteront de se synchroniser.', 'Arrêter partout', async () => {
+          await supprimerDistant(syncEtat(session.id).code);
+          rdel(SEC + 'sync:' + session.id); journal('sync-off', 'Copie du serveur effacée'); panneauSync(box);
+          box.querySelector('.s-out').innerHTML = msg('ok', 'Synchronisation arrêtée et copie du serveur effacée.');
+        }));
+      }
+    }));
   }
 
   function ecranSecours(id) {
@@ -683,6 +1014,11 @@ body.horus-locked { padding-bottom: 0; }
     derniereActivite = Date.now();
     boutonCompte();
     root().innerHTML = '';
+    if (SYNC_ON && syncEtat(session.id)) {
+      root().innerHTML = '<p class="pw-info" style="text-align:center;margin-top:18vh">🔄 Synchronisation avec vos autres appareils…</p>';
+      await Promise.race([synchroniser().catch(() => { /* hors ligne : on continue */ }), new Promise((ok) => setTimeout(ok, 6000))]);
+      root().innerHTML = '';
+    }
     await chargerModules();
     const H = window.Horus;
     if (!H) return;
@@ -691,15 +1027,37 @@ body.horus-locked { padding-bottom: 0; }
     bandeauAlerte();
   }
 
+  // Bouton du compte en haut à droite, avec un menu : Mon compte, Changer de compte, Se déconnecter
   function boutonCompte() {
-    if (document.querySelector('.acct-btn')) return;
-    const a = document.createElement('a');
-    a.href = '#compte'; a.className = 'acct-btn'; a.dataset.route = 'compte';
-    a.title = 'Mon compte et sécurité';
-    a.innerHTML = `<span class="avatar">${initiale(session.nom)}</span><span>${esc(session.nom)}</span>`;
+    if (document.querySelector('.acct-wrap')) return;
+    const w = document.createElement('div');
+    w.className = 'acct-wrap';
+    w.innerHTML = `<button type="button" class="acct-btn" data-route="compte" aria-haspopup="menu" aria-expanded="false" title="Mon compte">
+        <span class="avatar">${initiale(session.nom)}</span><span>${esc(session.nom)}</span><span class="caret" aria-hidden="true">▾</span></button>
+      <div class="acct-menu" role="menu" hidden>
+        <a role="menuitem" href="#compte">🛡️ Mon compte et sécurité</a>
+        <button type="button" role="menuitem" data-menu="changer">🔄 Changer de compte</button>
+        <button type="button" role="menuitem" data-menu="logout">↪ Se déconnecter</button>
+      </div>`;
+    const btn = w.querySelector('.acct-btn'), menu = w.querySelector('.acct-menu');
+    const ouvrir = (on) => { menu.hidden = !on; btn.setAttribute('aria-expanded', on); };
+    btn.addEventListener('click', (e) => { e.stopPropagation(); ouvrir(menu.hidden); });
+    menu.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-menu]');
+      ouvrir(false);
+      if (act && act.dataset.menu === 'changer') changerDeCompte();
+      if (act && act.dataset.menu === 'logout') verrouiller('Vous êtes déconnecté.', 'deconnexion');
+    });
+    document.addEventListener('click', (e) => { if (!w.contains(e.target)) ouvrir(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { ouvrir(false); btn.focus(); } });
     const bar = document.querySelector('.topbar');
     const inst = document.getElementById('installBtn');
-    if (bar) bar.insertBefore(a, inst && inst.parentNode === bar ? inst : null);
+    if (bar) bar.insertBefore(w, inst && inst.parentNode === bar ? inst : null);
+  }
+  // Ferme la session en cours (données enregistrées et synchro envoyée) et rouvre la liste des comptes
+  function changerDeCompte() {
+    try { sessionStorage.setItem(SEC + 'choisir', '1'); } catch (e) { /* ignoré */ }
+    return verrouiller('', 'changement');
   }
 
   function bandeauAlerte() {
@@ -718,10 +1076,11 @@ body.horus-locked { padding-bottom: 0; }
   // Page « Mon compte et sécurité » : bilan de l'agent, réglages, journal
   // ---------------------------------------------------------------------------
   const LIBELLES = {
-    creation: 'Compte créé', connexion: 'Connexion réussie', echec: 'Tentative de connexion échouée', deconnexion: 'Déconnexion',
+    creation: 'Compte créé', connexion: 'Connexion réussie', changement: 'Déconnexion pour changer de compte', echec: 'Tentative de connexion échouée', deconnexion: 'Déconnexion',
     verrou: 'Verrouillage automatique (inactivité)', mdp: 'Mot de passe modifié', secours: 'Connexion avec la clé de secours',
     'secours-ok': 'Clé de secours mise en lieu sûr', 'secours-new': 'Nouvelle clé de secours générée', reglage: 'Réglage de sécurité modifié',
-    'echec-verif': 'Mot de passe incorrect lors d\'une vérification', export: 'Compte exporté vers un fichier'
+    'echec-verif': 'Mot de passe incorrect lors d\'une vérification', export: 'Compte exporté vers un fichier',
+    'sync-on': 'Synchronisation entre appareils activée', 'sync-off': 'Synchronisation arrêtée', 'sync-appareil': 'Code d\'ajout d\'appareil affiché'
   };
 
   function bilan() {
@@ -765,10 +1124,15 @@ body.horus-locked { padding-bottom: 0; }
             <button type="button" class="btn" data-act="mdp">Changer le mot de passe</button>
             <button type="button" class="btn ghost" data-act="secours">Nouvelle clé de secours</button>
             <button type="button" class="btn ghost" data-act="export">Exporter mon compte</button>
+            <button type="button" class="btn ghost" data-act="changer">Changer de compte</button>
             <button type="button" class="btn ghost" data-act="logout">Se déconnecter</button>
           </div>
-          <p class="pw-info">« Exporter mon compte » crée un fichier chiffré pour ouvrir votre compte sur un autre appareil (téléphone, ordinateur). Les modifications ne se synchronisent pas : réexportez pour transférer les nouvelles.</p>
+          <p class="pw-info">« Exporter mon compte » crée un fichier chiffré : une copie de sauvegarde, ou un autre moyen d'ouvrir votre compte sur un autre appareil.</p>
           <div id="secZone"></div>
+        </section>
+        <section class="panel">
+          <h2 class="section-title" style="margin-top:0">🔄 Synchronisation entre appareils</h2>
+          <div id="syncZone"></div>
         </section>
         <section class="panel">
           <h2 class="section-title" style="margin-top:0">Journal de sécurité</h2>
@@ -780,20 +1144,22 @@ body.horus-locked { padding-bottom: 0; }
             <li>Vos données Horus sont chiffrées (AES-256) sur cet appareil. Votre mot de passe n'est jamais enregistré ni envoyé.</li>
             <li>Après ${ESSAIS_AVANT_BLOCAGE} erreurs de mot de passe, le compte est bloqué 30 s, puis de plus en plus longtemps.</li>
             <li>Chaque compte de l'appareil a son propre coffre : un autre utilisateur ne voit pas vos chiffres.</li>
-            <li>Les comptes ne sont pas synchronisés entre vos appareils : utilisez « Exporter mon compte » pour l'ouvrir sur un autre appareil.</li>
+            <li>${SYNC_ON ? 'Avec la synchronisation, seul le coffre chiffré est envoyé au serveur : il ne peut lire ni vos chiffres ni votre mot de passe.' : 'Les comptes ne sont pas synchronisés entre vos appareils : utilisez « Exporter mon compte » pour l\'ouvrir sur un autre appareil.'}</li>
           </ul>
           <div class="sec-actions"><button type="button" class="btn danger" data-act="suppr">Supprimer ce compte</button></div>
         </section>
       </div>`;
     const zone = el.querySelector('#secZone');
+    panneauSync(el.querySelector('#syncZone'));
     el.querySelectorAll('#verrouSeg button').forEach((b) => b.addEventListener('click', () => {
-      const r2 = rec(session.id); r2.reglages.verrouMin = +b.dataset.m; saveRec(r2);
+      const r2 = rec(session.id); r2.reglages.verrouMin = +b.dataset.m; r2.reglagesChange = Date.now(); saveRec(r2);
       journal('reglage', `Verrouillage automatique : ${b.dataset.m} min`);
       vueCompte(el);
     }));
     el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
       const act = b.dataset.act;
       if (act === 'logout') return verrouiller('Vous êtes déconnecté.', 'deconnexion');
+      if (act === 'changer') return changerDeCompte();
       if (act === 'mdp') return formMdp(zone, el);
       if (act === 'secours') return formNouvelleCle(zone);
       if (act === 'suppr') return formSuppression(zone);
@@ -845,6 +1211,7 @@ body.horus-locked { padding-bottom: 0; }
       const cle = cleSecours();
       const r = rec(session.id);
       r.secours = await wrap(session.dek, cle.replace(/-/g, ''), ITER_SECOURS, session.id);
+      r.secoursChange = Date.now();
       saveRec(r);
       session.vault.secoursConfirme = false;
       journal('secours-new');
@@ -856,7 +1223,7 @@ body.horus-locked { padding-bottom: 0; }
 
   function formSuppression(zone) {
     zone.innerHTML = `<form class="form" id="fDel" novalidate style="margin-top:16px">
-      ${msg('err', 'Toutes les données de ce compte (patrimoine, budget, objectifs, scanneur…) seront effacées de cet appareil. Exportez-les avant si besoin.')}
+      ${msg('err', 'Toutes les données de ce compte (patrimoine, budget, objectifs, scanneur…) seront effacées de cet appareil. Exportez-les avant si besoin.' + (syncEtat(session.id) ? ' Vos autres appareils synchronisés gardent ce compte.' : ''))}
       <div id="dMsg"></div>${champMdp('dPw', 'Mot de passe pour confirmer', 'current-password')}
       <button type="submit" class="btn danger">Supprimer définitivement</button></form>`;
     const f = zone.querySelector('#fDel');
@@ -869,6 +1236,7 @@ body.horus-locked { padding-bottom: 0; }
       const id = session.id;
       clearTimeout(saveTimer); session = null;
       rdel(SEC + 'compte:' + id);
+      rdel(SEC + 'sync:' + id);
       rset(SEC + 'comptes', comptes().filter((c) => c.id !== id));
       if (rget(SEC + 'dernier') === id) rdel(SEC + 'dernier');
       try { sessionStorage.setItem(SEC + 'message', 'Le compte a été supprimé de cet appareil.'); } catch (err) { /* ignoré */ }
@@ -912,6 +1280,21 @@ body.horus-locked { padding-bottom: 0; }
     intercepter();
     surveillerInactivite();
     document.body.classList.add('horus-locked');
+    if (SYNC_ON) {
+      setInterval(() => { if (session && document.visibilityState === 'visible') synchroniser().catch(() => { /* réessai */ }); }, 60000);
+      window.addEventListener('online', () => { if (session) synchroniser().catch(() => { /* réessai */ }); });
+    }
+    let rep = null;
+    try { rep = JSON.parse(sessionStorage.getItem(SEC + 'reprise')); sessionStorage.removeItem(SEC + 'reprise'); } catch (e) { rep = null; }
+    if (rep && Date.now() - rep.t < 20000 && rec(rep.id)) {
+      reprendre(rep).catch(() => { session = null; document.body.classList.add('horus-locked'); ecranConnexion(); });
+      return;
+    }
+    const lien = /^#lier=([A-Za-z0-9-]+)$/.exec(location.hash);
+    if (lien) {
+      history.replaceState(null, '', location.pathname + location.search);
+      return ecranImport('Code de synchronisation reçu. Appuyez sur « Récupérer mon compte ».', lien[1]);
+    }
     ecranConnexion(messageInitial);
   }
   window.HorusCompte = { evaluer, tempsCasse, verrouiller: () => verrouiller('Vous êtes déconnecté.', 'deconnexion') };
