@@ -314,7 +314,7 @@
     window.addEventListener('pagehide', enregistrer);
   }
   async function verrouiller(message, type) {
-    if (session) { journal(type === 'auto' ? 'verrou' : 'deconnexion'); await enregistrer(); }
+    if (session) { journal(type === 'auto' ? 'verrou' : type === 'changement' ? 'changement' : 'deconnexion'); await enregistrer(); }
     session = null;
     try { sessionStorage.setItem(SEC + 'message', message || ''); } catch (e) { /* ignoré */ }
     location.reload();
@@ -325,7 +325,7 @@
   // ---------------------------------------------------------------------------
   const style = document.createElement('style');
   style.textContent = `
-body.horus-locked .topnav, body.horus-locked .bottomnav, body.horus-locked .acct-btn { display: none !important; }
+body.horus-locked .topnav, body.horus-locked .bottomnav, body.horus-locked .acct-wrap { display: none !important; }
 body.horus-locked { padding-bottom: 0; }
 .auth { max-width: 440px; margin: 6vh auto 40px; padding: 0 16px; }
 .auth h1 { font-size: 1.5rem; margin: 0 0 6px; }
@@ -354,11 +354,18 @@ body.horus-locked { padding-bottom: 0; }
 .pw-info ul { margin: 6px 0 0; padding-left: 18px; }
 .recovery { font: 600 1.05rem/1.6 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; background: var(--surface-2); border: 1px dashed var(--border); border-radius: 10px; padding: 12px; text-align: center; word-break: break-word; user-select: all; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; margin: 12px 0; }
-.acct-btn { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; text-decoration: none; color: var(--text); font-size: .9rem; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface-2); max-width: 46vw; }
+.acct-wrap { position: relative; margin-left: auto; }
+.acct-btn { border: 0; font: inherit; cursor: pointer; }
+.acct-btn .caret { color: var(--muted); font-size: .75rem; }
+.acct-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 240px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 6px; display: grid; }
+.acct-menu[hidden] { display: none; }
+.acct-menu a, .acct-menu button { display: block; text-align: left; width: 100%; border: 0; background: none; color: var(--text); font: inherit; font-size: .92rem; padding: 10px 12px; border-radius: 8px; text-decoration: none; cursor: pointer; }
+.acct-menu a:hover, .acct-menu button:hover, .acct-menu :focus-visible { background: var(--surface-2); }
+.acct-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text); font-size: .9rem; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface-2); max-width: 46vw; }
 .acct-btn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-btn .avatar { width: 26px; height: 26px; font-size: .8rem; }
 .acct-btn.active { outline: 2px solid var(--s1); }
-.acct-btn ~ .install { margin-left: 8px; }
+.acct-wrap ~ .install { margin-left: 8px; }
 .have-acc { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .have-acc span { font-weight: 600; }
 .sec-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
@@ -391,7 +398,11 @@ body.horus-locked { padding-bottom: 0; }
   const root = () => document.getElementById('app');
   const initiale = (n) => esc((n || '?').trim().charAt(0).toUpperCase());
   let messageInitial = '';
-  try { messageInitial = sessionStorage.getItem(SEC + 'message') || ''; sessionStorage.removeItem(SEC + 'message'); } catch (e) { /* ignoré */ }
+  let choisirCompte = false; // après « Changer de compte » : on ne présélectionne pas le compte précédent
+  try {
+    messageInitial = sessionStorage.getItem(SEC + 'message') || ''; sessionStorage.removeItem(SEC + 'message');
+    choisirCompte = sessionStorage.getItem(SEC + 'choisir') === '1'; sessionStorage.removeItem(SEC + 'choisir');
+  } catch (e) { /* ignoré */ }
 
   function champMdp(id, label, autocomplete, extra) {
     return `<div class="field"><label for="${id}">${label}</label>
@@ -435,8 +446,10 @@ body.horus-locked { padding-bottom: 0; }
     if (!liste.length) return ecranCreation(info);
     let choisi = rget(SEC + 'dernier');
     if (!liste.some((c) => c.id === choisi)) choisi = liste[0].id;
+    const changement = choisirCompte; choisirCompte = false;
+    if (changement && liste.length > 1) choisi = null;
     root().innerHTML = `<section class="auth">
-      <h1>Bonjour 👋</h1><p class="lead">Connectez-vous à votre compte Horus.</p>
+      <h1>${changement ? 'Changer de compte' : 'Bonjour 👋'}</h1><p class="lead">${changement ? 'Quel compte voulez-vous ouvrir ?' : 'Connectez-vous à votre compte Horus.'}</p>
       ${msg('info', esc(info || ''))}
       <form class="panel form" id="fLogin" novalidate>
         <div class="acc-list" role="radiogroup" aria-label="Compte">${liste.map((c) =>
@@ -476,6 +489,7 @@ body.horus-locked { padding-bottom: 0; }
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const pw = f.querySelector('#lPw').value;
+      if (!choisi) { f.querySelector('#lMsg').innerHTML = msg('err', 'Choisissez d\'abord un compte dans la liste.'); return; }
       if (!pw) return;
       occupe(f, true);
       const res = await connecter(choisi, pw);
@@ -1013,15 +1027,37 @@ body.horus-locked { padding-bottom: 0; }
     bandeauAlerte();
   }
 
+  // Bouton du compte en haut à droite, avec un menu : Mon compte, Changer de compte, Se déconnecter
   function boutonCompte() {
-    if (document.querySelector('.acct-btn')) return;
-    const a = document.createElement('a');
-    a.href = '#compte'; a.className = 'acct-btn'; a.dataset.route = 'compte';
-    a.title = 'Mon compte et sécurité';
-    a.innerHTML = `<span class="avatar">${initiale(session.nom)}</span><span>${esc(session.nom)}</span>`;
+    if (document.querySelector('.acct-wrap')) return;
+    const w = document.createElement('div');
+    w.className = 'acct-wrap';
+    w.innerHTML = `<button type="button" class="acct-btn" data-route="compte" aria-haspopup="menu" aria-expanded="false" title="Mon compte">
+        <span class="avatar">${initiale(session.nom)}</span><span>${esc(session.nom)}</span><span class="caret" aria-hidden="true">▾</span></button>
+      <div class="acct-menu" role="menu" hidden>
+        <a role="menuitem" href="#compte">🛡️ Mon compte et sécurité</a>
+        <button type="button" role="menuitem" data-menu="changer">🔄 Changer de compte</button>
+        <button type="button" role="menuitem" data-menu="logout">↪ Se déconnecter</button>
+      </div>`;
+    const btn = w.querySelector('.acct-btn'), menu = w.querySelector('.acct-menu');
+    const ouvrir = (on) => { menu.hidden = !on; btn.setAttribute('aria-expanded', on); };
+    btn.addEventListener('click', (e) => { e.stopPropagation(); ouvrir(menu.hidden); });
+    menu.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-menu]');
+      ouvrir(false);
+      if (act && act.dataset.menu === 'changer') changerDeCompte();
+      if (act && act.dataset.menu === 'logout') verrouiller('Vous êtes déconnecté.', 'deconnexion');
+    });
+    document.addEventListener('click', (e) => { if (!w.contains(e.target)) ouvrir(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { ouvrir(false); btn.focus(); } });
     const bar = document.querySelector('.topbar');
     const inst = document.getElementById('installBtn');
-    if (bar) bar.insertBefore(a, inst && inst.parentNode === bar ? inst : null);
+    if (bar) bar.insertBefore(w, inst && inst.parentNode === bar ? inst : null);
+  }
+  // Ferme la session en cours (données enregistrées et synchro envoyée) et rouvre la liste des comptes
+  function changerDeCompte() {
+    try { sessionStorage.setItem(SEC + 'choisir', '1'); } catch (e) { /* ignoré */ }
+    return verrouiller('', 'changement');
   }
 
   function bandeauAlerte() {
@@ -1040,7 +1076,7 @@ body.horus-locked { padding-bottom: 0; }
   // Page « Mon compte et sécurité » : bilan de l'agent, réglages, journal
   // ---------------------------------------------------------------------------
   const LIBELLES = {
-    creation: 'Compte créé', connexion: 'Connexion réussie', echec: 'Tentative de connexion échouée', deconnexion: 'Déconnexion',
+    creation: 'Compte créé', connexion: 'Connexion réussie', changement: 'Déconnexion pour changer de compte', echec: 'Tentative de connexion échouée', deconnexion: 'Déconnexion',
     verrou: 'Verrouillage automatique (inactivité)', mdp: 'Mot de passe modifié', secours: 'Connexion avec la clé de secours',
     'secours-ok': 'Clé de secours mise en lieu sûr', 'secours-new': 'Nouvelle clé de secours générée', reglage: 'Réglage de sécurité modifié',
     'echec-verif': 'Mot de passe incorrect lors d\'une vérification', export: 'Compte exporté vers un fichier',
@@ -1088,6 +1124,7 @@ body.horus-locked { padding-bottom: 0; }
             <button type="button" class="btn" data-act="mdp">Changer le mot de passe</button>
             <button type="button" class="btn ghost" data-act="secours">Nouvelle clé de secours</button>
             <button type="button" class="btn ghost" data-act="export">Exporter mon compte</button>
+            <button type="button" class="btn ghost" data-act="changer">Changer de compte</button>
             <button type="button" class="btn ghost" data-act="logout">Se déconnecter</button>
           </div>
           <p class="pw-info">« Exporter mon compte » crée un fichier chiffré : une copie de sauvegarde, ou un autre moyen d'ouvrir votre compte sur un autre appareil.</p>
@@ -1122,6 +1159,7 @@ body.horus-locked { padding-bottom: 0; }
     el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
       const act = b.dataset.act;
       if (act === 'logout') return verrouiller('Vous êtes déconnecté.', 'deconnexion');
+      if (act === 'changer') return changerDeCompte();
       if (act === 'mdp') return formMdp(zone, el);
       if (act === 'secours') return formNouvelleCle(zone);
       if (act === 'suppr') return formSuppression(zone);
